@@ -347,12 +347,18 @@ def provision_fw_key(buf: bytearray, pub: bytes) -> int:
         raw_name = bytes(buf[item:item + name_len])
         name = raw_name.split(b"\0", 1)[0]
         current = _u32(buf, item + name_len)
-        if not name or any(raw_name[len(name):]) or name in names or current in indexes:
+        kind = _u32(buf, item + name_len + 4)
+        if not name or any(raw_name[len(name):]) or name in names:
             raise ValueError("duplicate keystorage key")
+        if name == b"fw_key" and kind != 4:
+            raise ValueError("invalid keystorage firmware key")
         names.add(name)
-        indexes.add(current)
+        if kind != 0xff:
+            if current in indexes:
+                raise ValueError("duplicate keystorage key")
+            indexes.add(current)
         if name == b"fw_key":
-            if target is not None or _u32(buf, item + name_len + 4) != 4:
+            if target is not None:
                 raise ValueError("invalid keystorage firmware key")
             target = slot
     if target is None:

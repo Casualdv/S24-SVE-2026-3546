@@ -78,17 +78,24 @@ def is_frame(data, at):
                     for pos in range(at + 4, min(at + 0x28, len(data) - 3), 4)))
 
 
+PACIBSP = 0xD503237F
+
+
+def entry(data, at):
+    return at - 4 if at >= 4 and u32(data, at - 4) == PACIBSP else at
+
+
 def frame(data, ref):
     for at in range(ref & ~3, -1, -4):
         if is_frame(data, at):
-            return at
+            return entry(data, at)
     raise ValueError("D2 layout")
 
 
 def next_frame(data, start):
-    for at in range(start + 4, len(data) - 7, 4):
+    for at in range(start + 8, len(data) - 7, 4):
         if is_frame(data, at):
-            return at
+            return entry(data, at)
     raise ValueError("D2 layout")
 
 

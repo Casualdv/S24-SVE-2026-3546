@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOCS = ("s5e8825", "s5e9925")
+SOCS = ("s5e8825", "s5e9925", "s5e9945")
 PROFILE_KEYS = {
     "soc", "signing", "key_image", "vbmeta_image", "lk", "loader", "images",
 }
@@ -28,6 +28,7 @@ class Part:
     key: str | None = None
     header: bool = False
     avb_keys: bool = False
+    parts: tuple["Part", ...] = ()
 
     @property
     def size(self) -> int | None:
@@ -74,11 +75,12 @@ class Layout:
         part = parts[0]
         return images[image.name][part.start:part.end]
 
-def load_part(item) -> Part:
+def load_part(item):
     return Part(
         item["name"], number(item["start"]), number(item["end"]),
         item.get("stage"), item.get("key"), item.get("header", False),
         item.get("avb_keys", False),
+        tuple(load_part(part) for part in item.get("parts", ())),
     )
 
 
@@ -89,6 +91,15 @@ def load_image(item) -> Image:
         item.get("bundle", True), item.get("version", True),
         item.get("preserve", False),
     )
+
+
+def validate_stages(parts: tuple[Part, ...], path: Path) -> None:
+    for part in parts:
+        if part.stage not in (None, "st1", "st2"):
+            raise ValueError(f"{path}: invalid stage for {part.name}")
+        if part.stage == "st2" and part.key not in ("tee", "ree"):
+            raise ValueError(f"{path}: invalid ST2 key for {part.name}")
+        validate_stages(part.parts, path)
 
 
 def load(path: Path) -> Layout:
@@ -106,6 +117,7 @@ def load(path: Path) -> Layout:
                 raise ValueError(f"{path}: invalid stage for {item.name}")
             if item.stage == "st2" and item.key not in ("tee", "ree"):
                 raise ValueError(f"{path}: invalid ST2 key for {item.name}")
+        validate_stages(image.parts, path)
     soc = raw["soc"]
     if not re.fullmatch(r"s5e[0-9]+", soc):
         raise ValueError(f"{path}: invalid SoC name")

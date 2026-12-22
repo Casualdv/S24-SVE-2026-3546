@@ -88,6 +88,19 @@ def _members(path: Path, layout: Layout) -> dict[str, bytes]:
     return _directory(path, layout)
 
 
+def _check_parts(parts: tuple[Part, ...], size: int, label: str) -> None:
+    cursor = 0
+    for part in parts:
+        end = size if part.end is None else part.end
+        if part.start != cursor or not part.start < end <= size:
+            raise ValueError(f"invalid layout for {label}/{part.name}")
+        cursor = end
+        if part.parts:
+            _check_parts(part.parts, end - part.start, f"{label}/{part.name}")
+    if parts and cursor != size:
+        raise ValueError(f"layout does not cover {label}")
+
+
 def _check(images: dict[str, bytes], layout: Layout) -> None:
     if set(images) != layout.names:
         raise ValueError("image set does not match the selected profile")
@@ -95,19 +108,23 @@ def _check(images: dict[str, bytes], layout: Layout) -> None:
         data = images.get(img.name)
         if not data:
             raise ValueError(f"image is missing or empty: {img.name}")
-        cursor = 0
-        for part in img.parts:
-            end = len(data) if part.end is None else part.end
-            if part.start != cursor or not part.start < end <= len(data):
-                raise ValueError(f"invalid layout for {img.name}/{part.name}")
-            cursor = end
-        if img.parts and cursor != len(data):
-            raise ValueError(f"layout does not cover {img.name}")
+        _check_parts(img.parts, len(data), img.name)
     fw_version(images, layout)
 
 
 def _part_dir(root: Path, img: Image) -> Path:
     return root / Path(img.name).stem
+
+
+def _write_parts(base: Path, parts: tuple[Part, ...], data: bytes) -> None:
+    for part in parts:
+        end = len(data) if part.end is None else part.end
+        chunk = data[part.start:end]
+        (base / part.name).write_bytes(chunk)
+        if part.parts:
+            sub = base / Path(part.name).stem
+            sub.mkdir()
+            _write_parts(sub, part.parts, chunk)
 
 
 def _write(images: dict[str, bytes], layout: Layout,
@@ -120,8 +137,7 @@ def _write(images: dict[str, bytes], layout: Layout,
         if img.parts:
             dst = _part_dir(work, img)
             dst.mkdir()
-            for part in img.parts:
-                (dst / part.name).write_bytes(data[part.start:part.end])
+            _write_parts(dst, img.parts, data)
     meta = {
         "profile": layout.soc,
         "version": fw_version(images, layout),
@@ -168,6 +184,14 @@ def _read(root: Path, img: Image, size: int) -> bytearray:
 
 def _sign_part(data: bytearray, part: Part, layout: Layout,
                keys: cs.Keys, rb: int | None) -> None:
+    if part.parts:
+        src = bytes(data)
+        data.clear()
+        for child in part.parts:
+            end = len(src) if child.end is None else child.end
+            chunk = bytearray(src[child.start:end])
+            _sign_part(chunk, child, layout, keys, rb)
+            data.extend(chunk)
     if part.avb_keys:
         cs.replace_avb_keys(data, keys.avb_pub)
         cs.provision_fw_key(data, cs.pub_blob(keys.ree))
@@ -247,6 +271,32 @@ def _mode(img: Image, part: Part | None = None) -> str:
     return f"CodeSigner v5 ST2 {item.key.upper()}"
 
 
+def _check_part_list(data: bytes, parts: tuple[Part, ...], img: Image,
+                     layout: Layout, tee, ree, keys: cs.Keys | None) -> list[dict]:
+    out = []
+    for part in parts:
+        raw = data[part.start:part.end]
+        rec = {"name": part.name, "size": len(raw), "mode": _mode(img, part)}
+        if part.parts:
+            rec["parts"] = _check_part_list(raw, part.parts, img, layout, tee, ree, keys)
+        if part.stage == "st1":
+            rec.update(cs.verify_st1(raw, keys, layout.signing_type))
+        elif part.stage == "st2":
+            pub = tee if part.key == "tee" else ree
+            rec.update(cs.verify_st2(
+                raw, pub, part.key or "", part.header, layout.signing_type
+            ))
+            _check_index(rec, keys, part.key or "")
+        if part.avb_keys and keys is not None:
+            check = bytearray(raw)
+            rec["avb_key_offsets"] = [f"{off:#x}" for off in cs.replace_avb_keys(check, keys.avb_pub)]
+            rec["firmware_key_offset"] = f"{cs.provision_fw_key(check, cs.pub_blob(keys.ree)):#x}"
+            if check != raw:
+                raise ValueError("keystorage keys were not replaced")
+        out.append(rec)
+    return out
+
+
 def check(images: dict[str, bytes], layout: Layout,
           keys: cs.Keys | None = None) -> dict:
     _check(images, layout)
@@ -263,26 +313,8 @@ def check(images: dict[str, bytes], layout: Layout,
             "size": len(data),
             "sha256": sha256(data),
             "mode": _mode(img),
-            "parts": [],
+            "parts": _check_part_list(data, img.parts, img, layout, tee, ree, keys),
         }
-        for part in img.parts:
-            raw = data[part.start:part.end]
-            rec = {"name": part.name, "size": len(raw), "mode": _mode(img, part)}
-            if part.stage == "st1":
-                rec.update(cs.verify_st1(raw, keys, layout.signing_type))
-            elif part.stage == "st2":
-                pub = tee if part.key == "tee" else ree
-                rec.update(cs.verify_st2(
-                    raw, pub, part.key or "", part.header, layout.signing_type
-                ))
-                _check_index(rec, keys, part.key or "")
-            if part.avb_keys and keys is not None:
-                check = bytearray(raw)
-                rec["avb_key_offsets"] = [f"{off:#x}" for off in cs.replace_avb_keys(check, keys.avb_pub)]
-                rec["firmware_key_offset"] = f"{cs.provision_fw_key(check, cs.pub_blob(keys.ree)):#x}"
-                if check != raw:
-                    raise ValueError("keystorage keys were not replaced")
-            item["parts"].append(rec)
         if img.stage == "st2":
             item.update(cs.verify_st2(
                 data, ree if img.key == "ree" else tee,
