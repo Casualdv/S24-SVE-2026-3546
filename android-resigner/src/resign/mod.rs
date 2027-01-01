@@ -39,19 +39,20 @@ use templates::Catalog;
 const CONFIG_DIR: &str = "android-resigner/config";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Soc { S5e8825, S5e9925 }
+pub enum Soc { S5e8825, S5e9925, S5e9945 }
 
 impl Soc {
     pub fn parse(value: &str) -> Result<Self> {
         match value {
             "s5e8825" => Ok(Self::S5e8825),
             "s5e9925" => Ok(Self::S5e9925),
-            _ => bail!("invalid --soc {value}; use s5e8825 or s5e9925"),
+            "s5e9945" => Ok(Self::S5e9945),
+            _ => bail!("invalid --soc {value}; use s5e8825, s5e9925 or s5e9945"),
         }
     }
 
     pub fn as_str(self) -> &'static str {
-        match self { Self::S5e8825 => "s5e8825", Self::S5e9925 => "s5e9925" }
+        match self { Self::S5e8825 => "s5e8825", Self::S5e9925 => "s5e9925", Self::S5e9945 => "s5e9945" }
     }
 }
 
@@ -63,6 +64,8 @@ pub struct RunOptions {
     pub csc: PathBuf,
     pub bl: Option<PathBuf>,
     pub bl_output: Option<PathBuf>,
+    pub cp_output: Option<PathBuf>,
+    pub csc_output: Option<PathBuf>,
     pub aosp_zip: Option<PathBuf>,
     pub images: BTreeMap<String, PathBuf>,
     pub logical: BTreeMap<String, PathBuf>,
@@ -710,6 +713,42 @@ pub fn run(options: RunOptions) -> Result<PathBuf> {
     drop(built.descriptors);
     let main = config.android.vbmeta.last().context("vbmeta.img is not configured")?.clone();
     let main_image = built.images.get(&main).context("rebuilt vbmeta.img is missing")?.clone();
+
+    if options.cp_output.is_some() || options.csc_output.is_some() {
+        if let Some(job) = hashes.take() { stock.set_sources(join(job)?)?; }
+        let plain = Some((stock::MEMBER.to_owned(), stock.encode()?));
+        let mut archives = vec![publish::Archive {
+            base: options.ap.clone(), output: output.clone(), incremental: false,
+            force: options.force, plain,
+        }];
+        if let Some(cp_output) = options.cp_output.clone() {
+            archives.push(publish::Archive {
+                base: options.cp.clone(), output: cp_output, incremental: false,
+                force: options.force, plain: None,
+            });
+        }
+        if let Some(csc_output) = options.csc_output.clone() {
+            archives.push(publish::Archive {
+                base: options.csc.clone(), output: csc_output, incremental: false,
+                force: options.force, plain: None,
+            });
+        }
+        if let Some(bl) = options.bl.clone() {
+            let bl_output = options.bl_output.clone().unwrap_or_else(|| bl.clone());
+            let in_place = bl.canonicalize().ok() == bl_output.canonicalize().ok();
+            archives.push(publish::Archive {
+                base: bl, output: bl_output, incremental: false,
+                force: options.force || in_place, plain: None,
+            });
+        }
+        let result = publish::publish(publish::Options { archives, images: built.images })?;
+        for archive in &result.archives {
+            let file = archive.path.file_name().and_then(|name| name.to_str()).unwrap_or("output");
+            println!("Updated {file} with these new images:");
+            for name in &archive.members { println!("  {name}"); }
+        }
+        return Ok(result.archives.first().context("AP was not written")?.path.clone());
+    }
 
     let partial = Partial::create(&output)?;
     let output_name = output.file_name().and_then(|name| name.to_str()).context("output filename is not UTF-8")?;

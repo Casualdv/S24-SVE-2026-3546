@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import importlib.util
 import lzma
+import os
 import struct
 import sys
 from pathlib import Path
@@ -90,15 +91,24 @@ def main() -> None:
     a = ap.parse_args()
 
     layout, imgs = signer.load_stock(a.bl, a.soc)
-    signer.check(imgs, layout)
+    keys_path = Path(os.environ.get(
+        "EXYNOS_KEYS", ROOT / "signer" / "keys")).resolve()
+    keys = cs.Keys.load(keys_path)
+    # Fail closed: refuse to package stock-signed images.  After fusing the
+    # custom KEY2 the boot ROM/EL3 verifies with the repo REE key, so the BL
+    # and PIT must already have been re-signed by sign_bl.py.
+    signer.check(imgs, layout, keys)
     pit = a.pit.read_bytes()
-    _, ree = cs.stock_keys(imgs[layout.key_image], layout.signing_type)
-    cs.verify_st2(pit, ree, "ree", False, layout.signing_type)
+    pit_info = cs.verify_st2(
+        pit, keys.ree.public_key(), "ree", False, layout.signing_type)
     bl_id = cs.signer_info(imgs[layout.key_image])
     pit_id = cs.signer_info(pit)
-    if (pit_id["product"], pit_id["keyset"]) != (
-            bl_id["product"], bl_id["keyset"]):
-        raise ValueError("BL/PIT product identity mismatch")
+    if (pit_id["product"], pit_id["keyset"], pit_id["firmware"]) != (
+            bl_id["product"], bl_id["keyset"], bl_id["firmware"]):
+        raise ValueError("BL/PIT product/keyset/firmware identity mismatch")
+    rollback = pit_info["rollback"]
+    if not 0 <= rollback <= 0xFFFFFFFF:
+        raise ValueError("invalid PIT rollback")
     parts = read_pit(pit)
     files = tuple(image.name for image in layout.images if image.bundle)
     src = [(name, imgs[name], 0) for name in files]
@@ -152,6 +162,11 @@ def main() -> None:
     if len(data) > cfg.PACK_MAX:
         raise ValueError("bundle too large")
     a.out.write_bytes(data)
+    def c_macro(value: str) -> str:
+        if not value or any(ord(c) < 0x20 or ord(c) > 0x7E for c in value):
+            raise ValueError("non-ASCII identity string")
+        return value.replace("\\", "\\\\").replace('"', '\\"')
+
     a.header.write_text(
         "#pragma once\n"
         f"#define BUNDLE_SOC_ID {int(layout.soc[3:])}U\n"
@@ -159,6 +174,10 @@ def main() -> None:
         f"#define BUNDLE_PIT_INDEX {pit_i}U\n"
         f"#define BUNDLE_DICTIONARY_SIZE {DICT_SIZE:#x}U\n"
         f"#define BUNDLE_SIZE {len(data):#x}U\n"
+        f'#define BUNDLE_FIRMWARE "{c_macro(bl_id["firmware"])}"\n'
+        f'#define BUNDLE_PRODUCT "{c_macro(bl_id["product"])}"\n'
+        f'#define BUNDLE_KEYSET "{c_macro(bl_id["keyset"])}"\n'
+        f"#define BUNDLE_ROLLBACK {rollback}U\n"
     )
     print(f"{layout.soc}: {a.out} {len(data):#x} free={cfg.PACK_MAX - len(data):#x}")
 

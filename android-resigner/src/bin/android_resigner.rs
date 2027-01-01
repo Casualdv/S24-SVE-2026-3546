@@ -13,6 +13,8 @@ struct FullArgs {
     csc: PathBuf,
     bl: Option<PathBuf>,
     bl_output: Option<PathBuf>,
+    cp_output: Option<PathBuf>,
+    csc_output: Option<PathBuf>,
     aosp_zip: Option<PathBuf>,
     images: BTreeMap<String, PathBuf>,
     logical: BTreeMap<String, PathBuf>,
@@ -67,7 +69,7 @@ enum Command {
 fn usage(program: &OsString) -> String {
     let program = PathBuf::from(program);
     format!(
-        "usage:\n  {0} --soc {{s5e8825,s5e9925}} AP CP CSC --bl BL_RESIGNED [options]\n  {0} --soc {{s5e8825,s5e9925}} update-ap --base AP_RESIGNED.tar.md5 [--bl BL_RESIGNED] [--image NAME=PATH]... [--logical NAME=PATH]... [--incremental] [-o OUTPUT]\n  {0} --soc {{s5e8825,s5e9925}} sign-image --from AP_RESIGNED.tar.md5 --name NAME INPUT OUTPUT\n  {0} --soc {{s5e8825,s5e9925}} build-vbmeta --from AP_RESIGNED.tar.md5 --image NAME=PATH... -o DIR\n\noptions: [--aosp-zip PATH] [--bl-output OUT] [--image NAME=PATH]... [--logical NAME=PATH]... [--super PATH] [-o AP_RESIGNED.tar.md5] [--root DIR] [--force]",
+        "usage:\n  {0} --soc {{s5e8825,s5e9925,s5e9945}} AP CP CSC --bl BL_RESIGNED [options]\n  {0} --soc {{s5e8825,s5e9925,s5e9945}} update-ap --base AP_RESIGNED.tar.md5 [--bl BL_RESIGNED] [--image NAME=PATH]... [--logical NAME=PATH]... [--incremental] [-o OUTPUT]\n  {0} --soc {{s5e8825,s5e9925,s5e9945}} sign-image --from AP_RESIGNED.tar.md5 --name NAME INPUT OUTPUT\n  {0} --soc {{s5e8825,s5e9925,s5e9945}} build-vbmeta --from AP_RESIGNED.tar.md5 --image NAME=PATH... -o DIR\n\noptions: [--aosp-zip PATH] [--bl-output OUT] [--cp-output OUT] [--csc-output OUT] [--image NAME=PATH]... [--logical NAME=PATH]... [--super PATH] [-o AP_RESIGNED.tar.md5] [--root DIR] [--force]",
         program.display()
     )
 }
@@ -98,6 +100,8 @@ fn parse_full(program: &OsString, values: &[OsString]) -> Result<FullArgs> {
     let mut root = None;
     let mut bl = None;
     let mut bl_output = None;
+    let mut cp_output = None;
+    let mut csc_output = None;
     let mut aosp_zip = None;
     let mut images = BTreeMap::new();
     let mut logical = BTreeMap::new();
@@ -132,6 +136,18 @@ fn parse_full(program: &OsString, values: &[OsString]) -> Result<FullArgs> {
                 Some("--bl-output") => {
                     let argument = value(values, &mut at, "--bl-output", program)?;
                     set_path(&mut bl_output, argument, "--bl-output")?;
+                    at += 1;
+                    continue
+                }
+                Some("--cp-output") => {
+                    let argument = value(values, &mut at, "--cp-output", program)?;
+                    set_path(&mut cp_output, argument, "--cp-output")?;
+                    at += 1;
+                    continue
+                }
+                Some("--csc-output") => {
+                    let argument = value(values, &mut at, "--csc-output", program)?;
+                    set_path(&mut csc_output, argument, "--csc-output")?;
                     at += 1;
                     continue
                 }
@@ -177,6 +193,8 @@ fn parse_full(program: &OsString, values: &[OsString]) -> Result<FullArgs> {
         csc: positional.remove(0),
         bl,
         bl_output,
+        cp_output,
+        csc_output,
         aosp_zip,
         images,
         logical,
@@ -385,6 +403,8 @@ fn full_options(soc: Soc, args: FullArgs) -> RunOptions {
         csc: args.csc,
         bl: args.bl,
         bl_output: args.bl_output,
+        cp_output: args.cp_output,
+        csc_output: args.csc_output,
         aosp_zip: args.aosp_zip,
         images: args.images,
         logical: args.logical,

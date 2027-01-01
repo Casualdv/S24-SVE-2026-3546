@@ -9,3 +9,7 @@
 /loader.elf
 /loader/bundle.bin
 /loader/bundle_expected.h
+/loader_smoke.bin
+/loader_smoke.elf
+/loader/__pycache__/
+/emu/__pycache__/

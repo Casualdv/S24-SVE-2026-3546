@@ -6,9 +6,15 @@
 cargo build --release --manifest-path android-resigner/Cargo.toml
 ```
 
-Use `--soc s5e8825` or `--soc s5e9925`.
+Use `--soc s5e8825`, `s5e9925`, or `s5e9945`.
 
 ## Full firmware
+
+Add `--cp-output CP_RESIGNED.tar.md5 --csc-output CSC_RESIGNED.tar.md5` to
+produce separate re-signed CP/CSC archives alongside AP and BL (unmodified
+members such as `modem_debug.bin`, PIT, cache and `meta-data/fota.zip` are
+preserved). The `s5e9945` profile is configured for S921BXXUHEZIF, including
+`init_boot`, `misc`, `system_dlkm` and the `prism`/`optics` chain partitions.
 
 ```sh
 android-resigner --soc s5e8825 AP.tar.md5 CP.tar.md5 CSC.tar.md5 \

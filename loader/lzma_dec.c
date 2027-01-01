@@ -118,6 +118,7 @@ unsigned int lzma_workspace_size(void)
     return LZMA_WORKSPACE_REQUIRED;
 }
 
+__attribute__((used))
 int lzma_decode(void *output, lz_u32 output_size,
                 const void *input, lz_u32 input_size,
                 void *workspace, lz_u32 workspace_size)

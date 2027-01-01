@@ -45,7 +45,6 @@ fn keystorage(data: &[u8]) -> Result<Option<Keystorage>> {
         bail!("invalid keystorage table")
     }
     let mut names = BTreeSet::new();
-    let mut indexes = BTreeSet::new();
     let mut found = None;
     for slot in 0..count {
         let item = meta + slot * meta_len;
@@ -54,7 +53,7 @@ fn keystorage(data: &[u8]) -> Result<Option<Keystorage>> {
         if raw[name_end..].iter().any(|&byte| byte != 0) { bail!("invalid keystorage key name") }
         let name = std::str::from_utf8(&raw[..name_end]).context("keystorage key name is not UTF-8")?;
         let index = le32(data, item + 16)?;
-        if name.is_empty() || index == 0 || !names.insert(name) || !indexes.insert(index) {
+        if name.is_empty() || index == 0 || !names.insert(name) {
             bail!("duplicate keystorage key")
         }
         if name != "fw_key" { continue }
